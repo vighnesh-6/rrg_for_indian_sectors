@@ -34,9 +34,11 @@
 │        Weekly trails, and sector constituent drilldown data                  │
 │  • GitHub Actions Scheduler (.github/workflows/sync_rrg.yml +              │
 │    automation/run_pipeline.sh):                                            │
-│      - Runs automated cron updates during NSE market hours (9:15 AM –        │
-│        3:30 PM IST) + final EOD close sync at 3:45 PM IST                    │
-│      - Listens for workflow_dispatch triggers from the live dashboard      │
+│      - Intraday Live Sync (Mon–Fri): every 15–30m during NSE market hours  │
+│        (9:15 AM – 3:30 PM IST)                                             │
+│      - Primary EOD Close Sync (Mon–Fri): 8:00 PM IST (30 14 * * 1-5 UTC)   │
+│        + Optional Backup Safety Sync at 10:00 PM IST (30 16 * * 1-5 UTC)   │
+│      - Manual Override: workflow_dispatch from live dashboard (2m cooldown)│
 └──────────────────────────────────────┬───────────────────────────────────────┘
                                        │ Fast global read (< 50 ms)
                                        ▼
@@ -134,8 +136,11 @@
   - `deployment/requirements.txt`
   - `deployment/vercel.json`
 - **Deliverables:**
-  - Implement `src/web/src/app/api/refresh/route.js` to dispatch the GitHub Actions `workflow_dispatch` event with a strict **2-minute rate-limit cooldown**.
-  - Implement `automation/run_pipeline.sh` and `.github/workflows/sync_rrg.yml` to run automated cron updates during NSE market hours (`9:15 AM – 3:30 PM IST`) plus a final EOD close sync at `3:45 PM IST`, and upload `rrg_snapshot.json` to Cloudflare R2.
+  - Implement `src/web/src/app/api/refresh/route.js` to dispatch the GitHub Actions `workflow_dispatch` event with a strict **2-minute rate-limit cooldown** (Manual Override from the live dashboard's `Refresh Now` button).
+  - Implement `automation/run_pipeline.sh` and `.github/workflows/sync_rrg.yml` with the finalized Mon–Fri sync schedule and Cloudflare R2 upload (`rrg_snapshot.json`):
+    - **Intraday Live Sync (Mon–Fri):** Every 15–30 minutes during NSE market hours (`9:15 AM – 3:30 PM IST`).
+    - **Primary EOD Close Sync (Mon–Fri):** `8:00 PM IST` (`30 14 * * 1-5` UTC) — ensures both official NSE archives and `yfinance` daily bars are fully settled without temporary `NaN` candles.
+    - **Optional Backup Safety Sync (Mon–Fri):** `10:00 PM IST` (`30 16 * * 1-5` UTC) to capture any late feed adjustments.
   - Finalize `deployment/requirements.txt` for the Python runner and `deployment/vercel.json` for Vercel hosting of `src/web/`.
 
 
@@ -148,7 +153,7 @@
   - **Sectors (`SECTORS`, 38 NSE indices):** Organized across 7 `macro_theme` groups (`Financials`, `Tech & Telecom`, `Manufacturing & Capex`, `Consumption`, `Healthcare`, `Commodities & Energy`, `Broad & Services`). Each entry stores `id`, `name`, `nse_index_name`, `yfinance_ticker` (or `None` for NSE-only indices), `macro_theme`, and `color`.
   - **Lookup Helpers:** `get_all_sectors()`, `get_benchmarks()`, `get_sectors_by_theme(theme)`, and `get_sector_by_id(sector_id)`.
 - **Hybrid Fetcher (`src/engine/fetcher.py`):**
-  - **`NSESession`:** Maintains a `requests.Session` with browser-like headers, homepage cookie warm-up, polite rate-limiting (`0.35s` delay), and exponential backoff retries (re-warming cookies on `401`/`403`).
+  - **`NSESession`:** Maintains a `requests.Session` with full browser CORS/AJAX headers (`Sec-Fetch-Dest: empty`, `Sec-Fetch-Mode: cors`, `Sec-Fetch-Site: same-origin`, `X-Requested-With: XMLHttpRequest`), performs a two-step cookie warm-up (`https://www.nseindia.com` followed by `/market-data/live-equity-market`), applies polite rate-limiting (`0.35s` delay), and executes exponential backoff retries with automatic cookie re-warming on `401`/`403`.
   - **Primary + Fallback OHLCV (`fetch_index_history`):** Pulls at least 120 trading days of daily `Date`, `Open`, `High`, `Low`, `Close` from NSE `indicesHistory` and overlays today's live price from `allIndices`. Automatically falls back to `yfinance.download(..., period="6mo", interval="1d")` whenever NSE returns empty/errors and `yfinance_ticker` is defined.
-  - **Constituent Drilldown (`fetch_sector_constituents`):** Queries NSE `equity-stockIndices` and returns the top 10 constituents sorted by `ffmc` with schema `{"symbol", "lastPrice", "pChange", "ffmc"}`, returning `[]` gracefully if unavailable.
+  - **Constituent Drilldown (`fetch_sector_constituents`):** Queries NSE `equity-stockIndices` (with `Referer: /market-data/live-equity-market`) and returns the top 10 constituents sorted by `ffmc` with schema `{"symbol", "lastPrice", "pChange", "ffmc"}`. If NSE blocks or returns empty, automatically falls back to `yfinance` `.NS` constituent tickers (`SECTOR_CONSTITUENTS_FALLBACK`) with `.dropna()` handling so unsettled Yahoo Finance EOD `NaN` rows gracefully use the latest valid close and auto-recover on the next scheduled sync.
   - **Batch Orchestrator (`fetch_universe_data`):** Coordinates benchmark, sector, and constituent fetches in a single warmed session and emits a per-index `status` summary (`source`, `rows`, `latest_date`, `fetched_at_ist`).
