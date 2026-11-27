@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 IST = ZoneInfo("Asia/Kolkata")
 NSE_BASE_URL = "https://www.nseindia.com"
+NSE_LIVE_EQUITY_URL = f"{NSE_BASE_URL}/market-data/live-equity-market"
 NSE_HIST_URL = f"{NSE_BASE_URL}/api/historical/indicesHistory"
 NSE_ALL_INDICES_URL = f"{NSE_BASE_URL}/api/allIndices"
 NSE_CONSTITUENTS_URL = f"{NSE_BASE_URL}/api/equity-stockIndices"
@@ -32,7 +33,36 @@ DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": f"{NSE_BASE_URL}/",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
+    "X-Requested-With": "XMLHttpRequest",
     "Connection": "keep-alive",
+}
+
+SECTOR_CONSTITUENTS_FALLBACK: dict[str, list[str]] = {
+    "NIFTY IT": ["TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS", "TECHM.NS", "LTIM.NS", "PERSISTENT.NS", "COFORGE.NS", "MPHASIS.NS", "LTTS.NS"],
+    "NIFTY BANK": ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS", "AXISBANK.NS", "INDUSINDBK.NS", "BANKBARODA.NS", "PNB.NS", "FEDERALBNK.NS", "IDFCFIRSTB.NS"],
+    "NIFTY PVT BANK": ["HDFCBANK.NS", "ICICIBANK.NS", "KOTAKBANK.NS", "AXISBANK.NS", "INDUSINDBK.NS", "FEDERALBNK.NS", "IDFCFIRSTB.NS", "RBLBANK.NS", "BANDHANBNK.NS", "CITYUNIONBK.NS"],
+    "NIFTY PSU BANK": ["SBIN.NS", "BANKBARODA.NS", "PNB.NS", "CANBK.NS", "UNIONBANK.NS", "INDIANB.NS", "BANKINDIA.NS", "IOB.NS", "MAHABANK.NS", "CENTRALBK.NS"],
+    "NIFTY FIN SERVICE": ["HDFCBANK.NS", "ICICIBANK.NS", "BAJFINANCE.NS", "SBIN.NS", "KOTAKBANK.NS", "AXISBANK.NS", "BAJAJFINSV.NS", "JIOFIN.NS", "SBILIFE.NS", "HDFCLIFE.NS"],
+    "NIFTY AUTO": ["M&M.NS", "MARUTI.NS", "TATAMOTORS.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS", "HEROMOTOCO.NS", "TVSMOTOR.NS", "MOTHERSON.NS", "ASHOKLEY.NS", "BHARATFORG.NS"],
+    "NIFTY PHARMA": ["SUNPHARMA.NS", "CIPLA.NS", "DRREDDY.NS", "DIVISLAB.NS", "LUPIN.NS", "AUROPHARMA.NS", "TORNTPHARM.NS", "ZYDUSLIFE.NS", "ALKEM.NS", "MANKIND.NS"],
+    "NIFTY FMCG": ["ITC.NS", "HINDUNILVR.NS", "NESTLEIND.NS", "VBL.NS", "TATACONSUM.NS", "BRITANNIA.NS", "GODREJCP.NS", "DABUR.NS", "COLPAL.NS", "MARICO.NS"],
+    "NIFTY METAL": ["TATASTEEL.NS", "JSWSTEEL.NS", "HINDALCO.NS", "VEDL.NS", "JINDALSTEL.NS", "NMDC.NS", "SAIL.NS", "NATIONALUM.NS", "HINDZINC.NS", "ADANIENT.NS"],
+    "NIFTY ENERGY": ["RELIANCE.NS", "NTPC.NS", "ONGC.NS", "POWERGRID.NS", "COALINDIA.NS", "TATAPOWER.NS", "BPCL.NS", "IOC.NS", "GAIL.NS", "ADANIGREEN.NS"],
+    "NIFTY OIL & GAS": ["RELIANCE.NS", "ONGC.NS", "BPCL.NS", "IOC.NS", "GAIL.NS", "HINDPETRO.NS", "IGL.NS", "MGL.NS", "PETRONET.NS", "OIL.NS"],
+    "NIFTY REALTY": ["DLF.NS", "MACROTECH.NS", "GODREJPROP.NS", "OBEROIRLTY.NS", "PRESTIGE.NS", "PHOENIXLTD.NS", "BRIGADE.NS", "SOBHA.NS", "MAHLIFE.NS", "SUNTECK.NS"],
+    "NIFTY INFRA": ["LT.NS", "RELIANCE.NS", "BHARTIARTL.NS", "NTPC.NS", "POWERGRID.NS", "ULTRACEMCO.NS", "ADANIPORTS.NS", "INDIGO.NS", "GRASIM.NS", "SIEMENS.NS"],
+    "NIFTY INDIA DEFENCE": ["HAL.NS", "BEL.NS", "MAZDOCK.NS", "SOLARINDS.NS", "COCHINSHIP.NS", "BDL.NS", "GRSE.NS", "DATAPATTNS.NS", "ASTRAZEN.NS", "PARAS.NS"],
+    "NIFTY CAPITAL GOODS": ["LT.NS", "HAL.NS", "BEL.NS", "SIEMENS.NS", "ABB.NS", "CGPOWER.NS", "CUMMINSIND.NS", "BHEL.NS", "SUZLON.NS", "THERMAX.NS"],
+    "NIFTY TELECOM": ["BHARTIARTL.NS", "INDUSTOWER.NS", "IDEA.NS", "TATACOMM.NS", "HFCL.NS", "TEJASNET.NS", "ROUTE.NS", "ITI.NS", "MTNL.NS", "RAILTEL.NS"],
+    "NIFTY POWER": ["NTPC.NS", "POWERGRID.NS", "TATAPOWER.NS", "ADANIPOWER.NS", "JSWENERGY.NS", "NHPC.NS", "TORNTPOWER.NS", "SJVN.NS", "CESC.NS", "IEX.NS"],
+    "NIFTY HEALTHCARE": ["SUNPHARMA.NS", "CIPLA.NS", "APOLLOHOSP.NS", "MAXHEALTH.NS", "DRREDDY.NS", "DIVISLAB.NS", "LUPIN.NS", "FORTIS.NS", "TORNTPHARM.NS", "ALKEM.NS"],
+    "NIFTY HOSPITALS": ["APOLLOHOSP.NS", "MAXHEALTH.NS", "FORTIS.NS", "MEDANTA.NS", "NH.NS", "KIMS.NS", "ASTERDM.NS", "RAINBOW.NS", "JLHL.NS", "HCG.NS"],
+    "NIFTY MEDIA": ["SUNTV.NS", "ZEEL.NS", "PVRINOX.NS", "NAZARA.NS", "NETWORK18.NS", "TV18BRDCST.NS", "SAREGAMA.NS", "TIPSINDLTD.NS", "DISHTV.NS", "NDTV.NS"],
+    "NIFTY PSE": ["NTPC.NS", "ONGC.NS", "POWERGRID.NS", "COALINDIA.NS", "HAL.NS", "BEL.NS", "BPCL.NS", "IOC.NS", "GAIL.NS", "PFC.NS"],
+    "NIFTY CPSE": ["NTPC.NS", "ONGC.NS", "POWERGRID.NS", "COALINDIA.NS", "BEL.NS", "NHPC.NS", "OIL.NS", "NBCC.NS", "SJVN.NS", "NLCINDIA.NS"],
 }
 
 OHLCV_COLUMNS = ["Date", "Open", "High", "Low", "Close"]
@@ -55,12 +85,18 @@ class NSESession:
         self._warmed_up = False
 
     def warm_up(self, force: bool = False) -> bool:
-        """Acquire session cookies from the NSE homepage before API queries."""
+        """Acquire Akamai/NSE session cookies from homepage and live-equity-market."""
         if self._warmed_up and not force:
             return True
         try:
-            resp = self.session.get(NSE_BASE_URL, timeout=self.timeout)
-            self._warmed_up = resp.status_code < 400
+            resp_home = self.session.get(NSE_BASE_URL, timeout=self.timeout)
+            time.sleep(self.request_delay)
+            resp_live = self.session.get(
+                NSE_LIVE_EQUITY_URL,
+                headers={"Referer": f"{NSE_BASE_URL}/"},
+                timeout=self.timeout,
+            )
+            self._warmed_up = resp_home.status_code < 400 and resp_live.status_code < 400
             time.sleep(self.request_delay)
             return self._warmed_up
         except requests.RequestException as exc:
@@ -72,13 +108,19 @@ class NSESession:
         self,
         url: str,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """Fetch JSON from an NSE endpoint with polite delay and exponential backoff."""
         self.warm_up()
         for attempt in range(self.max_retries):
             time.sleep(self.request_delay)
             try:
-                resp = self.session.get(url, params=params, timeout=self.timeout)
+                resp = self.session.get(
+                    url,
+                    params=params,
+                    headers=headers,
+                    timeout=self.timeout,
+                )
                 if resp.status_code in (401, 403):
                     logger.debug("NSE %s returned %s; refreshing cookies.", url, resp.status_code)
                     self.warm_up(force=True)
@@ -252,21 +294,80 @@ def fetch_index_history(
     return pd.DataFrame(columns=OHLCV_COLUMNS), "unavailable"
 
 
+def _fetch_yfinance_constituents(
+    nse_index_name: str,
+    top_n: int = 10,
+) -> list[dict[str, Any]]:
+    """Fallback constituent quote lookup via yfinance when NSE blocks the request."""
+    tickers = SECTOR_CONSTITUENTS_FALLBACK.get(nse_index_name.strip().upper(), [])
+    if not tickers:
+        return []
+
+    selected = tickers[:top_n]
+    try:
+        raw = yf.download(
+            selected,
+            period="5d",
+            interval="1d",
+            progress=False,
+            auto_adjust=False,
+            group_by="ticker",
+        )
+    except Exception as exc:
+        logger.warning("yfinance constituent fallback failed for %s: %s", nse_index_name, exc)
+        return []
+
+    if raw is None or raw.empty:
+        return []
+
+    constituents: list[dict[str, Any]] = []
+    for ticker in selected:
+        try:
+            if isinstance(raw.columns, pd.MultiIndex):
+                if ticker not in raw.columns.get_level_values(0):
+                    continue
+                closes = raw[ticker]["Close"].dropna()
+            else:
+                closes = raw["Close"].dropna()
+
+            if closes.empty:
+                continue
+            last_price = float(closes.iloc[-1])
+            prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else last_price
+            p_change = ((last_price - prev_close) / prev_close * 100.0) if prev_close else 0.0
+            constituents.append(
+                {
+                    "symbol": ticker.replace(".NS", ""),
+                    "lastPrice": round(last_price, 2),
+                    "pChange": round(p_change, 2),
+                    "ffmc": 0.0,
+                }
+            )
+        except Exception:
+            continue
+
+    return constituents[:top_n]
+
+
 def fetch_sector_constituents(
     nse_index_name: str | None,
     session: NSESession | None = None,
     top_n: int = 10,
 ) -> list[dict[str, Any]]:
-    """Fetch top constituent stocks for an NSE sector index for drilldown display."""
+    """Fetch top constituent stocks for an NSE sector index with yfinance fallback."""
     if not nse_index_name:
         return []
 
     active_session = session or NSESession()
     encoded = quote(nse_index_name, safe="")
     url = f"{NSE_CONSTITUENTS_URL}?index={encoded}"
-    payload = active_session.get_json(url)
+    payload = active_session.get_json(
+        url,
+        headers={"Referer": NSE_LIVE_EQUITY_URL},
+    )
+
     if not payload or not isinstance(payload.get("data"), list):
-        return []
+        return _fetch_yfinance_constituents(nse_index_name, top_n=top_n)
 
     constituents: list[dict[str, Any]] = []
     target_upper = nse_index_name.strip().upper()
@@ -290,6 +391,9 @@ def fetch_sector_constituents(
                 "ffmc": round(ffmc, 2),
             }
         )
+
+    if not constituents:
+        return _fetch_yfinance_constituents(nse_index_name, top_n=top_n)
 
     constituents.sort(key=lambda item: item["ffmc"], reverse=True)
     return constituents[:top_n]
