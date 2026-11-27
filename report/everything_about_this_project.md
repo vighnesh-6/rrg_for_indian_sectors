@@ -36,8 +36,9 @@
 │    automation/run_pipeline.sh):                                            │
 │      - Intraday Live Sync (Mon–Fri): every 15–30m during NSE market hours  │
 │        (9:15 AM – 3:30 PM IST)                                             │
-│      - Primary EOD Close Sync (Mon–Fri): 8:00 PM IST (30 14 * * 1-5 UTC)   │
-│        + Optional Backup Safety Sync at 10:00 PM IST (30 16 * * 1-5 UTC)   │
+│      - EOD Settlement Window (Mon–Fri): 8:00 PM, 8:30 PM & 9:00 PM IST     │
+│        (30 14, 0 15, 30 15 * * 1-5 UTC) + Backup Safety Sync at 10:30 PM   │
+│        IST (0 17 * * 1-5 UTC)                                              │
 │      - Manual Override: workflow_dispatch from live dashboard (2m cooldown)│
 └──────────────────────────────────────┬───────────────────────────────────────┘
                                        │ Fast global read (< 50 ms)
@@ -139,8 +140,8 @@
   - Implement `src/web/src/app/api/refresh/route.js` to dispatch the GitHub Actions `workflow_dispatch` event with a strict **2-minute rate-limit cooldown** (Manual Override from the live dashboard's `Refresh Now` button).
   - Implement `automation/run_pipeline.sh` and `.github/workflows/sync_rrg.yml` with the finalized Mon–Fri sync schedule and Cloudflare R2 upload (`rrg_snapshot.json`):
     - **Intraday Live Sync (Mon–Fri):** Every 15–30 minutes during NSE market hours (`9:15 AM – 3:30 PM IST`).
-    - **Primary EOD Close Sync (Mon–Fri):** `8:00 PM IST` (`30 14 * * 1-5` UTC) — ensures both official NSE archives and `yfinance` daily bars are fully settled without temporary `NaN` candles.
-    - **Optional Backup Safety Sync (Mon–Fri):** `10:00 PM IST` (`30 16 * * 1-5` UTC) to capture any late feed adjustments.
+    - **EOD Settlement Window (Mon–Fri):** Fixed 30-minute interval runs at `8:00 PM`, `8:30 PM`, and `9:00 PM IST` (`30 14 * * 1-5`, `0 15 * * 1-5`, `30 15 * * 1-5` UTC) to guarantee official NSE archives and `yfinance` daily bars are cleanly settled.
+    - **Final Backup Safety Sync (Mon–Fri):** `10:30 PM IST` (`0 17 * * 1-5` UTC) to catch any late EOD feed adjustments.
   - Finalize `deployment/requirements.txt` for the Python runner and `deployment/vercel.json` for Vercel hosting of `src/web/`.
 
 
