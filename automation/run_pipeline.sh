@@ -8,7 +8,7 @@ cd "${REPO_ROOT}"
 echo "[1/2] Running automated unit & data-integrity tests..."
 python -m pytest -v tests/
 
-echo "[2/2] Building RRG snapshot & uploading to Cloudflare R2 (if configured)..."
+echo "[2/2] Building RRG snapshot & upserting into Neon Postgres (if configured)..."
 python -m src.engine.build_snapshot
 
 SNAPSHOT_FILE="${REPO_ROOT}/data/rrg_snapshot.json"
