@@ -22,16 +22,16 @@
 │        Rotation Velocity, and Quadrant classification                        │
 │  • Rolling 2-Month Time Retention (src/engine/build_snapshot.py):          │
 │      - Strictly keeps the last 45 trading days (~2 full months) of trails    │
-│      - No artificial KB size cap; safely bounded under Cloudflare R2's 10 GB  │
-│        free tier via rolling 2-month time window                             │
+│      - No artificial KB size cap; safely bounded (~650 KB) via single-row     │
+│        JSONB upsert in Neon Serverless Postgres                            │
 └──────────────────────────────────────┬───────────────────────────────────────┘
-                                       │ Overwrites latest snapshot
+                                       │ Upserts latest snapshot
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ 2. CLOUD STORAGE & AUTOMATION LAYER (Cloudflare R2 + GitHub Actions)         │
-│  • Cloudflare R2 Bucket (rrg_snapshot.json):                               │
+│ 2. CLOUD STORAGE & AUTOMATION LAYER (Neon Postgres + GitHub Actions)         │
+│  • Neon Serverless Postgres (rrg_snapshots table, id = 'latest'):          │
 │      - Stores multi-benchmark (Nifty 50 / Nifty 500 / Sensex), Daily +       │
-│        Weekly trails, and sector constituent drilldown data                  │
+│        Weekly trails, and sector constituent drilldown data as JSONB         │
 │  • GitHub Actions Scheduler (.github/workflows/sync_rrg.yml +              │
 │    automation/run_pipeline.sh):                                            │
 │      - Intraday Live Sync (Mon–Fri): every 15–30m during NSE market hours  │
@@ -94,7 +94,7 @@
     - Quadrant classification (`Leading`, `Weakening`, `Lagging`, `Improving`).
   - Validate mathematical behavior and edge cases in `notebooks/rrg_math_validation.ipynb`.
   - Build `src/engine/build_snapshot.py` to generate multi-benchmark (`Nifty 50`, `Nifty 500`, `Midcap 150`, `Sensex`), Daily + Weekly trails, strictly truncated to the last **45 trading days (~2 full months)** of trail history, along with sector constituent drilldown data.
-  - Integrate Cloudflare R2 upload (`rrg_snapshot.json`) via S3-compatible client with local fallback write to `data/rrg_snapshot.json`.
+  - Integrate Neon Serverless Postgres single-row `JSONB` upsert (`rrg_snapshots` where `id = 'latest'`) with local fallback write to `data/rrg_snapshot.json`.
 
 ---
 
@@ -138,7 +138,7 @@
   - `deployment/vercel.json`
 - **Deliverables:**
   - Implement `src/web/src/app/api/refresh/route.js` to dispatch the GitHub Actions `workflow_dispatch` event with a strict **2-minute rate-limit cooldown** (Manual Override from the live dashboard's `Refresh Now` button).
-  - Implement `automation/run_pipeline.sh` and `.github/workflows/sync_rrg.yml` with the finalized Mon–Fri sync schedule and Cloudflare R2 upload (`rrg_snapshot.json`):
+  - Implement `automation/run_pipeline.sh` and `.github/workflows/sync_rrg.yml` with the finalized Mon–Fri sync schedule and Neon Postgres `JSONB` upsert (`DATABASE_URL`):
     - **Intraday Live Sync (Mon–Fri):** Every 15–30 minutes during NSE market hours (`9:15 AM – 3:30 PM IST`).
     - **EOD Settlement Window (Mon–Fri):** Fixed 30-minute interval runs at `8:00 PM`, `8:30 PM`, and `9:00 PM IST` (`30 14 * * 1-5`, `0 15 * * 1-5`, `30 15 * * 1-5` UTC) to guarantee official NSE archives and `yfinance` daily bars are cleanly settled.
     - **Final Backup Safety Sync (Mon–Fri):** `10:30 PM IST` (`0 17 * * 1-5` UTC) to catch any late EOD feed adjustments.
@@ -170,9 +170,9 @@
   - **Helpers:** `classify_quadrant` (`Leading`, `Weakening`, `Lagging`, `Improving`) and `compute_heading_and_velocity` (`atan2(dy, dx)` in `0–360°` and `hypot(dx, dy)`).
 - **Full 38-Sector Constituent Fallback (`src/engine/fetcher.py`):**
   - `SECTOR_CONSTITUENTS_FALLBACK` maps all 38 registered NSE indices to 8 heavyweight `.NS` tickers each, ensuring constituent drilldowns remain populated even if NSE WAF blocks cloud IPs.
-- **Snapshot Builder & Cloudflare R2 Uploader (`src/engine/build_snapshot.py`):**
+- **Snapshot Builder & Neon Postgres Uploader (`src/engine/build_snapshot.py`):**
   - Loads `.env` via `python-dotenv`, pulls all 4 benchmarks, 38 sectors, and top 10 constituents via `fetch_universe_data()`, computes Daily (45 trading days) and Weekly (12 weeks) RRG trails for each benchmark, and writes compact JSON to `data/rrg_snapshot.json`.
-  - `upload_snapshot_to_r2` uploads to Cloudflare R2 (`ContentType="application/json"`, `CacheControl="public, max-age=60"`) when `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` are present, and skips gracefully when unset locally.
+  - `upload_snapshot_to_neon` connects via `psycopg2` using `DATABASE_URL`, ensures `rrg_snapshots (id TEXT PRIMARY KEY, updated_at TIMESTAMPTZ, payload JSONB)` exists, upserts the single row `id = 'latest'` (~650 KB flat storage), and skips gracefully when `DATABASE_URL` is unset locally.
   - Template environment file added at `deployment/.env.example` (with `.env*` ignored in `.gitignore`).
 
 
@@ -187,7 +187,7 @@
 - **Registry & Mocked 3-Tier Fallback Suite (`tests/test_fetcher.py`):**
   - Uses `unittest.mock` and `monkeypatch` with zero live HTTP requests.
   - Validates all 4 benchmarks, 38 unique sectors, and full 38-sector `SECTOR_CONSTITUENTS_FALLBACK` coverage (including renamed tickers `LTM.NS`, `TIPSMUSIC.NS`, `KPIL.NS`, `LODHA.NS`, `TMPV.NS`).
-  - Verifies Tier 1 -> Tier 2 (`>= 60` rows) -> Tier 3 (`constituent_proxy`) fallback transitions, base `100.0` synthetic proxy math, `NSESession` `401`/`403` circuit-breaking, `NaN`-stripped `yfinance` constituent fallback, graceful `upload_snapshot_to_r2` skip when credentials are unset, and `data/rrg_snapshot.json` schema/retention integrity.
+  - Verifies Tier 1 -> Tier 2 (`>= 60` rows) -> Tier 3 (`constituent_proxy`) fallback transitions, base `100.0` synthetic proxy math, `NSESession` `401`/`403` circuit-breaking, `NaN`-stripped `yfinance` constituent fallback, graceful `upload_snapshot_to_neon` skip & mocked `psycopg2` upsert SQL, and `data/rrg_snapshot.json` schema/retention integrity.
 - **Execution:** Run `pytest -v tests/` from the repository root.
 
 
@@ -197,7 +197,7 @@
 
 - **App Configuration & Snapshot API (`src/web/package.json`, `next.config.mjs`, `src/app/api/snapshot/route.js`):**
   - Built with Next.js App Router, React, Apache ECharts (`echarts`), and `lucide-react`.
-  - `/api/snapshot` reads `process.env.R2_SNAPSHOT_URL` when configured or falls back to local `data/rrg_snapshot.json` via `fs/promises` with `Cache-Control: no-store`.
+  - `/api/snapshot` queries `SELECT payload FROM rrg_snapshots WHERE id = 'latest' LIMIT 1` via `@neondatabase/serverless` when `process.env.DATABASE_URL` is set, or falls back to local `data/rrg_snapshot.json` via `fs/promises` with `Cache-Control: no-store`.
 - **Institutional Theme System & Typography (`src/app/layout.jsx`, `src/app/globals.css`):**
   - Uses `Inter` (`--font-sans`) and `JetBrains Mono` (`--font-mono`) with `tabular-nums` on all numeric columns, coordinates, prices, and angles.
   - Supports instant Light (`#F8FAFC` / `#FFFFFF`) and Dark (`#0B0E11` / `#13171D`) mode switching persisted in `localStorage` with zero initial-load flash, synchronizing both page chrome and the ECharts canvas.
@@ -230,9 +230,9 @@
 | Backup Safety Sync | `10:30 PM IST` | `0 17 * * 1-5` |
 
 - **Secrets & Environment Variables (`deployment/.env.example`, `deployment/vercel.json`):**
-  - **GitHub Repository Secrets:** `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`.
-  - **Vercel Environment Variables:** `R2_SNAPSHOT_URL`, `GITHUB_TOKEN` (Actions read/write scope), `GITHUB_REPO` (`owner/repo`), `GITHUB_BRANCH` (`main`).
-- **Cloudflare R2 & Vercel Deployment Setup:**
-  1. Create a Cloudflare R2 bucket, enable a public `r2.dev` (or custom) domain, and set `R2_SNAPSHOT_URL=https://<your-r2-domain>/rrg_snapshot.json` in Vercel.
-  2. Add the 4 R2 credentials to **GitHub → Settings → Secrets and variables → Actions**.
-  3. Import the repository into **Vercel** with **Root Directory: `src/web`**, add the 4 Vercel environment variables, and deploy (`deployment/vercel.json` configures `no-store` headers for `/api/snapshot` and `/api/refresh`).
+  - **GitHub Repository Secrets:** `DATABASE_URL` (Neon Serverless Postgres connection string).
+  - **Vercel Environment Variables:** `DATABASE_URL`, `GITHUB_TOKEN` (Actions read/write scope), `GITHUB_REPO` (`owner/repo`), `GITHUB_BRANCH` (`main`).
+- **Neon Postgres & Vercel Deployment Setup:**
+  1. Create a Neon Serverless Postgres database and copy its pooled `DATABASE_URL` connection string.
+  2. Add `DATABASE_URL` to **GitHub → Settings → Secrets and variables → Actions**.
+  3. Import the repository into **Vercel** with **Root Directory: `src/web`**, add `DATABASE_URL`, `GITHUB_TOKEN`, `GITHUB_REPO`, and `GITHUB_BRANCH`, and deploy (`deployment/vercel.json` configures `no-store` headers for `/api/snapshot` and `/api/refresh`).
