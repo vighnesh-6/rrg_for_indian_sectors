@@ -174,3 +174,18 @@
   - Loads `.env` via `python-dotenv`, pulls all 4 benchmarks, 38 sectors, and top 10 constituents via `fetch_universe_data()`, computes Daily (45 trading days) and Weekly (12 weeks) RRG trails for each benchmark, and writes compact JSON to `data/rrg_snapshot.json`.
   - `upload_snapshot_to_r2` uploads to Cloudflare R2 (`ContentType="application/json"`, `CacheControl="public, max-age=60"`) when `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` are present, and skips gracefully when unset locally.
   - Template environment file added at `deployment/.env.example` (with `.env*` ignored in `.gitignore`).
+
+
+---
+
+## Automated Unit & Data-Integrity Tests (`test_rrg_math.py` & `test_fetcher.py`)
+
+- **Test Dependencies (`deployment/requirements.txt`):** Includes `pytest>=8.0.0` for local and CI execution.
+- **Deterministic Math Suite (`tests/test_rrg_math.py`):**
+  - Uses synthetic `pandas.Series` and `numpy` fixtures with zero live network calls.
+  - Verifies JdK `RS-Ratio` and `RS-Momentum` centering around `100.0`, strict 45-trading-day daily and 12-week (`W-FRI`) weekly retention caps, all 4 quadrant and `100.0` boundary classifications, cardinal and `[0.0, 360.0)` heading angle wrap-around, Euclidean velocity, and guards for short series, internal `NaN`s, misaligned dates, and flat zero-std ratios.
+- **Registry & Mocked 3-Tier Fallback Suite (`tests/test_fetcher.py`):**
+  - Uses `unittest.mock` and `monkeypatch` with zero live HTTP requests.
+  - Validates all 4 benchmarks, 38 unique sectors, and full 38-sector `SECTOR_CONSTITUENTS_FALLBACK` coverage (including renamed tickers `LTM.NS`, `TIPSMUSIC.NS`, `KPIL.NS`, `LODHA.NS`, `TMPV.NS`).
+  - Verifies Tier 1 -> Tier 2 (`>= 60` rows) -> Tier 3 (`constituent_proxy`) fallback transitions, base `100.0` synthetic proxy math, `NSESession` `401`/`403` circuit-breaking, `NaN`-stripped `yfinance` constituent fallback, graceful `upload_snapshot_to_r2` skip when credentials are unset, and `data/rrg_snapshot.json` schema/retention integrity.
+- **Execution:** Run `pytest -v tests/` from the repository root.
