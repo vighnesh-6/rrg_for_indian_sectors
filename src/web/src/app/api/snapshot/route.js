@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { neon } from "@neondatabase/serverless";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -23,14 +24,17 @@ async function readLocalSnapshot() {
 
 export async function GET() {
   try {
-    const r2Url = process.env.R2_SNAPSHOT_URL?.trim();
-    if (r2Url) {
-      const res = await fetch(r2Url, { cache: "no-store" });
-      if (!res.ok) {
-        throw new Error(`R2 fetch failed with HTTP ${res.status}`);
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    if (databaseUrl) {
+      const sql = neon(databaseUrl);
+      const rows = await sql`SELECT payload FROM rrg_snapshots WHERE id = 'latest' LIMIT 1;`;
+      if (!rows || rows.length === 0 || !rows[0]?.payload) {
+        return NextResponse.json(
+          { error: "No snapshot found in Neon rrg_snapshots table" },
+          { status: 404, headers: { "Cache-Control": "no-store" } }
+        );
       }
-      const data = await res.json();
-      return NextResponse.json(data, {
+      return NextResponse.json(rows[0].payload, {
         headers: { "Cache-Control": "no-store" },
       });
     }
