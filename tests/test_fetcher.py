@@ -201,14 +201,49 @@ def test_nse_circuit_breaker_and_constituent_nan_handling(monkeypatch: pytest.Mo
     assert rows[0]["pChange"] == pytest.approx(4.0)
 
 
-def test_r2_upload_skips_without_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """upload_snapshot_to_r2 exits cleanly without raising when R2 env vars are unset."""
-    for key in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"):
-        monkeypatch.delenv(key, raising=False)
+def test_neon_upload_skips_without_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """upload_snapshot_to_neon exits cleanly without raising when DATABASE_URL is unset."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert build_snapshot.upload_snapshot_to_neon({"meta": {}}) is False
 
-    dummy_file = tmp_path / "rrg_snapshot.json"
-    dummy_file.write_text("{}", encoding="utf-8")
-    assert build_snapshot.upload_snapshot_to_r2(dummy_file) is False
+
+def test_neon_upload_executes_upsert(monkeypatch: pytest.MonkeyPatch) -> None:
+    """upload_snapshot_to_neon creates rrg_snapshots table and upserts single 'latest' row."""
+    import sys
+    import types
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require")
+
+    executed_sql: list[tuple[str, object]] = []
+    mock_cursor = MagicMock()
+    mock_cursor.__enter__ = lambda self: self
+    mock_cursor.__exit__ = lambda self, *args: None
+
+    def fake_execute(sql, params=None):
+        executed_sql.append((sql, params))
+
+    mock_cursor.execute.side_effect = fake_execute
+
+    mock_conn = MagicMock()
+    mock_conn.__enter__ = lambda self: self
+    mock_conn.__exit__ = lambda self, *args: None
+    mock_conn.cursor.return_value = mock_cursor
+
+    fake_psycopg2 = types.SimpleNamespace(connect=MagicMock(return_value=mock_conn))
+    monkeypatch.setitem(sys.modules, "psycopg2", fake_psycopg2)
+
+    sample_payload = {"meta": {"sector_count": 38}, "dates": ["2026-11-28"]}
+    assert build_snapshot.upload_snapshot_to_neon(sample_payload) is True
+
+    fake_psycopg2.connect.assert_called_once_with(
+        "postgresql://user:pass@ep-demo.neon.tech/neondb?sslmode=require"
+    )
+    assert len(executed_sql) == 2
+    assert "CREATE TABLE IF NOT EXISTS rrg_snapshots" in executed_sql[0][0]
+    assert "INSERT INTO rrg_snapshots" in executed_sql[1][0]
+    assert "ON CONFLICT (id) DO UPDATE" in executed_sql[1][0]
+    assert json.loads(executed_sql[1][1][0]) == sample_payload
+    mock_conn.close.assert_called_once()
 
 
 def test_local_snapshot_schema_integrity() -> None:
