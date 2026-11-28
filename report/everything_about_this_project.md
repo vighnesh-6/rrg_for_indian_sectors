@@ -155,6 +155,22 @@
   - **Lookup Helpers:** `get_all_sectors()`, `get_benchmarks()`, `get_sectors_by_theme(theme)`, and `get_sector_by_id(sector_id)`.
 - **Hybrid Fetcher (`src/engine/fetcher.py`):**
   - **`NSESession`:** Maintains a `requests.Session` with full browser CORS/AJAX headers (`Sec-Fetch-Dest: empty`, `Sec-Fetch-Mode: cors`, `Sec-Fetch-Site: same-origin`, `X-Requested-With: XMLHttpRequest`), performs a two-step cookie warm-up (`https://www.nseindia.com` followed by `/market-data/live-equity-market`), applies polite rate-limiting (`0.35s` delay), and executes exponential backoff retries with automatic cookie re-warming on `401`/`403`.
-  - **Primary + Fallback OHLCV (`fetch_index_history`):** Pulls at least 120 trading days of daily `Date`, `Open`, `High`, `Low`, `Close` from NSE `indicesHistory` and overlays today's live price from `allIndices`. Automatically falls back to `yfinance.download(..., period="6mo", interval="1d")` whenever NSE returns empty/errors and `yfinance_ticker` is defined.
+  - **Primary + Fallback OHLCV (`fetch_index_history` / `fetch_universe_data`):** Pulls at least 120 trading days of daily `Date`, `Open`, `High`, `Low`, `Close` using a 3-tier priority order: (1) official NSE `indicesHistory` + live `allIndices` overlay (`"nse"`), (2) batched `yfinance` index ticker fallback (`"yfinance_index"`), and (3) **Tier 3 `constituent_proxy`**, which constructs an equal-weighted normalized Close index (base `100.0`) from the sector's `.NS` constituents in `SECTOR_CONSTITUENTS_FALLBACK` over a batched `7mo` `yfinance` download so all 38/38 sectors always have full Daily & Weekly RRG trails.
   - **Constituent Drilldown (`fetch_sector_constituents`):** Queries NSE `equity-stockIndices` (with `Referer: /market-data/live-equity-market`) and returns the top 10 constituents sorted by `ffmc` with schema `{"symbol", "lastPrice", "pChange", "ffmc"}`. If NSE blocks or returns empty, automatically falls back to `yfinance` `.NS` constituent tickers (`SECTOR_CONSTITUENTS_FALLBACK`) with `.dropna()` handling so unsettled Yahoo Finance EOD `NaN` rows gracefully use the latest valid close and auto-recover on the next scheduled sync.
   - **Batch Orchestrator (`fetch_universe_data`):** Coordinates benchmark, sector, and constituent fetches in a single warmed session and emits a per-index `status` summary (`source`, `rows`, `latest_date`, `fetched_at_ist`).
+
+
+---
+
+## Quantitative JdK RRG Math & Rolling 45-Day Snapshot Builder (`rrg_math.py` & `build_snapshot.py`)
+
+- **Deterministic JdK RRG Engine (`src/engine/rrg_math.py`):**
+  - Pure NumPy + Pandas implementation (zero AI/ML models) operating on a 100+ trading-day lookback in memory.
+  - **`compute_jdk_rrg`:** Aligns `sector_close` and `bench_close` on common dates, computes raw Relative Strength (`(sector / bench) * 100`), applies EMA smoothing (`span=period`), normalizes `RS-Ratio` via rolling Z-score centered at `100.0`, computes the smoothed rate of change of `RS-Ratio` for `RS-Momentum` centered at `100.0`, and trims output to `.tail(output_points)` (`45` trading days for Daily, `12` weeks for Weekly via `resample_to_weekly("W-FRI")`).
+  - **Helpers:** `classify_quadrant` (`Leading`, `Weakening`, `Lagging`, `Improving`) and `compute_heading_and_velocity` (`atan2(dy, dx)` in `0–360°` and `hypot(dx, dy)`).
+- **Full 38-Sector Constituent Fallback (`src/engine/fetcher.py`):**
+  - `SECTOR_CONSTITUENTS_FALLBACK` maps all 38 registered NSE indices to 8 heavyweight `.NS` tickers each, ensuring constituent drilldowns remain populated even if NSE WAF blocks cloud IPs.
+- **Snapshot Builder & Cloudflare R2 Uploader (`src/engine/build_snapshot.py`):**
+  - Loads `.env` via `python-dotenv`, pulls all 4 benchmarks, 38 sectors, and top 10 constituents via `fetch_universe_data()`, computes Daily (45 trading days) and Weekly (12 weeks) RRG trails for each benchmark, and writes compact JSON to `data/rrg_snapshot.json`.
+  - `upload_snapshot_to_r2` uploads to Cloudflare R2 (`ContentType="application/json"`, `CacheControl="public, max-age=60"`) when `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` are present, and skips gracefully when unset locally.
+  - Template environment file added at `deployment/.env.example` (with `.env*` ignored in `.gitignore`).
