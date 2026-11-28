@@ -207,3 +207,32 @@
   - **`QuadrantCards.jsx`:** Live 4-quadrant breakdown (`Leading`, `Improving`, `Weakening`, `Lagging`) synchronized with the active timeline date and sortable by `RS-Ratio`, `Velocity`, or `Day %`.
   - **`SectorDrawer.jsx`:** Slide-over constituent drilldown drawer displaying sector KPIs, data source badge (`NSE`, `Yahoo Index`, `Constituent Proxy`), and sortable top constituent stocks.
 - **Local Development:** Run `cd src/web && npm run dev`.
+
+
+---
+
+## GitHub Actions Cron Automation, Live Refresh API & Vercel Deployment
+
+- **On-Demand Refresh API (`src/web/src/app/api/refresh/route.js`):**
+  - Enforces a **120-second cooldown** between remote triggers (returning HTTP `429` with `retry_after_sec`).
+  - Returns HTTP `200` (`local_mode`) when `GITHUB_TOKEN` or `GITHUB_REPO` is unset so local development reloads `data/rrg_snapshot.json` cleanly.
+  - Dispatches `sync_rrg.yml` via GitHub's `workflow_dispatch` REST API (`202` on success, sanitized `502` on upstream failure).
+- **Pipeline Runner & Workflow (`automation/run_pipeline.sh`, `.github/workflows/sync_rrg.yml`):**
+  - `run_pipeline.sh` runs `python -m pytest -v tests/` followed by `python -m src.engine.build_snapshot`.
+  - Concurrency group `rrg-snapshot-sync` (`cancel-in-progress: false`) queues overlapping runs cleanly.
+
+| Sync Window (Mon–Fri) | IST Time | UTC Cron |
+| --- | --- | --- |
+| Intraday Market Open | `9:15 AM IST` | `45 3 * * 1-5` |
+| Intraday Live (30m) | `9:45 AM – 3:15 PM IST` | `15,45 4-9 * * 1-5` |
+| Intraday Market Close | `3:30 PM IST` | `0 10 * * 1-5` |
+| EOD Settlement Window | `8:00 PM`, `8:30 PM`, `9:00 PM IST` | `30 14 * * 1-5`, `0 15 * * 1-5`, `30 15 * * 1-5` |
+| Backup Safety Sync | `10:30 PM IST` | `0 17 * * 1-5` |
+
+- **Secrets & Environment Variables (`deployment/.env.example`, `deployment/vercel.json`):**
+  - **GitHub Repository Secrets:** `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`.
+  - **Vercel Environment Variables:** `R2_SNAPSHOT_URL`, `GITHUB_TOKEN` (Actions read/write scope), `GITHUB_REPO` (`owner/repo`), `GITHUB_BRANCH` (`main`).
+- **Cloudflare R2 & Vercel Deployment Setup:**
+  1. Create a Cloudflare R2 bucket, enable a public `r2.dev` (or custom) domain, and set `R2_SNAPSHOT_URL=https://<your-r2-domain>/rrg_snapshot.json` in Vercel.
+  2. Add the 4 R2 credentials to **GitHub → Settings → Secrets and variables → Actions**.
+  3. Import the repository into **Vercel** with **Root Directory: `src/web`**, add the 4 Vercel environment variables, and deploy (`deployment/vercel.json` configures `no-store` headers for `/api/snapshot` and `/api/refresh`).
