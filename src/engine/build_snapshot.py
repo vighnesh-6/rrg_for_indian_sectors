@@ -1,4 +1,4 @@
-"""Rolling 45-trading-day RRG snapshot generator and Cloudflare R2 uploader."""
+"""Rolling 45-trading-day RRG snapshot generator and Neon Postgres uploader."""
 
 from __future__ import annotations
 
@@ -106,42 +106,44 @@ def _build_sector_payload(
     }
 
 
-def upload_snapshot_to_r2(
-    local_path: Path,
-    object_key: str = "rrg_snapshot.json",
-) -> bool:
-    """Upload the generated snapshot JSON to Cloudflare R2 if credentials are set."""
-    account_id = os.getenv("R2_ACCOUNT_ID", "").strip()
-    access_key = os.getenv("R2_ACCESS_KEY_ID", "").strip()
-    secret_key = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
-    bucket_name = os.getenv("R2_BUCKET_NAME", "").strip()
-
-    if not all([account_id, access_key, secret_key, bucket_name]):
+def upload_snapshot_to_neon(payload: dict[str, Any]) -> bool:
+    """Upsert the generated snapshot JSONB into Neon Serverless Postgres."""
+    database_url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not database_url:
         logger.info(
-            "R2 credentials not set — skipping cloud upload, local snapshot saved to data/rrg_snapshot.json"
+            "DATABASE_URL not set — skipping Neon upload, local snapshot saved to data/rrg_snapshot.json"
         )
         return False
 
-    import boto3
+    import psycopg2
 
-    endpoint_url = f"https://{account_id}.r2.cloudflarestorage.com"
-    client = boto3.client(
-        "s3",
-        endpoint_url=endpoint_url,
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        region_name="auto",
-    )
-    client.upload_file(
-        Filename=str(local_path),
-        Bucket=bucket_name,
-        Key=object_key,
-        ExtraArgs={
-            "ContentType": "application/json",
-            "CacheControl": "public, max-age=60",
-        },
-    )
-    logger.info("Uploaded %s to Cloudflare R2 bucket %s/%s", local_path.name, bucket_name, object_key)
+    conn = psycopg2.connect(database_url)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS rrg_snapshots (
+                        id TEXT PRIMARY KEY,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        payload JSONB NOT NULL
+                    );
+                    """
+                )
+                cur.execute(
+                    """
+                    INSERT INTO rrg_snapshots (id, updated_at, payload)
+                    VALUES ('latest', NOW(), %s::jsonb)
+                    ON CONFLICT (id) DO UPDATE
+                    SET updated_at = EXCLUDED.updated_at,
+                        payload = EXCLUDED.payload;
+                    """,
+                    (json.dumps(payload, separators=(",", ":")),),
+                )
+    finally:
+        conn.close()
+
+    logger.info("Upserted latest RRG snapshot into Neon Postgres (rrg_snapshots.id='latest')")
     return True
 
 
@@ -230,7 +232,7 @@ def build_snapshot(
     logger.info("Saved local RRG snapshot to %s (%.2f KB)", output_path, size_kb)
 
     if upload:
-        upload_snapshot_to_r2(output_path)
+        upload_snapshot_to_neon(payload)
 
     return payload
 
