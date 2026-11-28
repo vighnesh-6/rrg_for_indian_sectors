@@ -120,7 +120,10 @@ export default function DashboardPage() {
     try {
       try {
         const refreshRes = await fetch("/api/refresh", { method: "POST" });
-        if (refreshRes.ok) {
+        const payload = await refreshRes.json().catch(() => ({}));
+        if (payload?.message) {
+          setRefreshStatus(payload.message);
+        } else if (refreshRes.ok) {
           setRefreshStatus("Sync triggered; snapshot reloaded");
         } else {
           setRefreshStatus("Snapshot reloaded");
@@ -131,7 +134,7 @@ export default function DashboardPage() {
       await loadSnapshot();
     } finally {
       setIsRefreshing(false);
-      setTimeout(() => setRefreshStatus(""), 4000);
+      setTimeout(() => setRefreshStatus(""), 5000);
     }
   };
 
