@@ -189,3 +189,21 @@
   - Validates all 4 benchmarks, 38 unique sectors, and full 38-sector `SECTOR_CONSTITUENTS_FALLBACK` coverage (including renamed tickers `LTM.NS`, `TIPSMUSIC.NS`, `KPIL.NS`, `LODHA.NS`, `TMPV.NS`).
   - Verifies Tier 1 -> Tier 2 (`>= 60` rows) -> Tier 3 (`constituent_proxy`) fallback transitions, base `100.0` synthetic proxy math, `NSESession` `401`/`403` circuit-breaking, `NaN`-stripped `yfinance` constituent fallback, graceful `upload_snapshot_to_r2` skip when credentials are unset, and `data/rrg_snapshot.json` schema/retention integrity.
 - **Execution:** Run `pytest -v tests/` from the repository root.
+
+
+---
+
+## Interactive Web Dashboard & Sector Drilldown UI (`src/web/`)
+
+- **App Configuration & Snapshot API (`src/web/package.json`, `next.config.mjs`, `src/app/api/snapshot/route.js`):**
+  - Built with Next.js App Router, React, Apache ECharts (`echarts`), and `lucide-react`.
+  - `/api/snapshot` reads `process.env.R2_SNAPSHOT_URL` when configured or falls back to local `data/rrg_snapshot.json` via `fs/promises` with `Cache-Control: no-store`.
+- **Institutional Theme System & Typography (`src/app/layout.jsx`, `src/app/globals.css`):**
+  - Uses `Inter` (`--font-sans`) and `JetBrains Mono` (`--font-mono`) with `tabular-nums` on all numeric columns, coordinates, prices, and angles.
+  - Supports instant Light (`#F8FAFC` / `#FFFFFF`) and Dark (`#0B0E11` / `#13171D`) mode switching persisted in `localStorage` with zero initial-load flash, synchronizing both page chrome and the ECharts canvas.
+- **Component Architecture (`src/web/src/components/` & `src/web/src/lib/rrgHelpers.js`):**
+  - **`ControlBar.jsx`:** Benchmark selector (`NIFTY 50`, `NIFTY 500`, `NIFTY MIDCAP 150`, `BSE SENSEX`), Daily (`45D`) / Weekly (`12W`) toggle, tail length slider (`1–45D` / `1–12W`), macro-theme pills, and sector search filter.
+  - **`RRGChart.jsx`:** Responsive 4-quadrant ECharts canvas centered at `(100, 100)` with symmetric frame-locked bounds, graduated sector trails, hover dimming, tabular tooltips, and an integrated timeline playback bar (`Play/Pause`, `1x/2x` speed, step controls, and date scrubber).
+  - **`QuadrantCards.jsx`:** Live 4-quadrant breakdown (`Leading`, `Improving`, `Weakening`, `Lagging`) synchronized with the active timeline date and sortable by `RS-Ratio`, `Velocity`, or `Day %`.
+  - **`SectorDrawer.jsx`:** Slide-over constituent drilldown drawer displaying sector KPIs, data source badge (`NSE`, `Yahoo Index`, `Constituent Proxy`), and sortable top constituent stocks.
+- **Local Development:** Run `cd src/web && npm run dev`.
